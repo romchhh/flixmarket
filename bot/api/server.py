@@ -802,6 +802,116 @@ async def admin_products(_request):
     return _json({"products": [serialize_product(p, _public_url()) for p in get_all_products()]})
 
 
+async def admin_notify_user(request):
+    """Надіслати користувачу повідомлення з адмінки сайту."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        user_id = int(body.get("user_id") or body.get("userId"))
+    except (TypeError, ValueError):
+        return _json({"error": "user_id required"}, 400)
+    text = str(body.get("text") or "").strip()
+    if not text:
+        return _json({"error": "text required"}, 400)
+    notify_admin = bool(body.get("notify_admin") if body.get("notify_admin") is not None else True)
+    try:
+        from main import bot
+        from config import admin_chat_id
+        await bot.send_message(user_id, text, parse_mode="HTML", disable_web_page_preview=True)
+        if notify_admin and admin_chat_id:
+            preview = text if len(text) < 500 else text[:500] + "…"
+            await bot.send_message(
+                admin_chat_id,
+                f"📣 Повідомлення користувачу <code>{user_id}</code>:\n\n{preview}",
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+    except Exception as e:
+        log.warning("admin notify user %s: %s", user_id, e)
+        return _json({"error": f"Не вдалось надіслати: {e}"}, 502)
+    return _json({"ok": True})
+
+
+async def admin_update_issued_access(request):
+    """Оновити issued_access на recurring-підписці (кабінетний fallback)."""
+    from database.client_db import get_subscription_issued_access, cursor, conn, migrate_recurring_issued_access
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        user_id = int(request.match_info["user_id"])
+        sub_id = int(request.match_info["sub_id"])
+    except (TypeError, ValueError):
+        return _json({"error": "user_id/sub_id required"}, 400)
+    sub = get_recurring_subscription(sub_id, user_id)
+    if not sub:
+        return _json({"error": "not found"}, 404)
+
+    current = get_subscription_issued_access(sub_id) or {"delivered": True, "autoIssue": True}
+    if not isinstance(current, dict):
+        current = {"delivered": True, "autoIssue": True}
+    current["delivered"] = True
+    if "login" in body:
+        current["login"] = body.get("login")
+    if "password" in body:
+        current["password"] = body.get("password")
+    if "twoFaUrl" in body or "two_fa_url" in body:
+        current["twoFaUrl"] = body.get("twoFaUrl") or body.get("two_fa_url")
+    if "profileName" in body or "profile_name" in body:
+        current["profileName"] = body.get("profileName") or body.get("profile_name")
+    if "pin" in body:
+        current["pin"] = body.get("pin")
+    if body.get("hasTotp") is not None or current.get("twoFaUrl"):
+        current["hasTotp"] = bool(body.get("hasTotp") or current.get("twoFaUrl"))
+
+    migrate_recurring_issued_access()
+    cursor.execute(
+        """
+        UPDATE recurring_subscriptions
+        SET issued_access = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?
+        """,
+        (json.dumps(current, ensure_ascii=False, default=str), sub_id, user_id),
+    )
+    conn.commit()
+    return _json({"ok": True, "issuedAccess": get_subscription_issued_access(sub_id)})
+
+
+async def admin_clear_issued_access(request):
+    try:
+        user_id = int(request.match_info["user_id"])
+        sub_id = int(request.match_info["sub_id"])
+    except (TypeError, ValueError):
+        return _json({"error": "user_id/sub_id required"}, 400)
+    sub = get_recurring_subscription(sub_id, user_id)
+    if not sub:
+        return _json({"error": "not found"}, 404)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    cancel_billing = bool(body.get("cancel_billing") or body.get("cancelBilling"))
+
+    from database.client_db import cursor, conn, migrate_recurring_issued_access
+    migrate_recurring_issued_access()
+    cursor.execute(
+        """
+        UPDATE recurring_subscriptions
+        SET issued_access = NULL, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?
+        """,
+        (sub_id, user_id),
+    )
+    conn.commit()
+    if cancel_billing and sub.get("status") == "active":
+        deactivate_subscription(sub_id)
+    return _json({"ok": True, "cancelled": cancel_billing})
+
+
 async def admin_grant_test_subscription(request):
     """Активна тестова підписка, щоб перевірити зміну картки. Наступне списання далеко, щоб крон не чіпав фейковий токен."""
     try:
@@ -907,6 +1017,15 @@ def build_app() -> web.Application:
     app.router.add_get("/api/v1/admin/categories", admin_categories)
     app.router.add_get("/api/v1/admin/products", admin_products)
     app.router.add_post("/api/v1/admin/subscriptions/grant", admin_grant_test_subscription)
+    app.router.add_post("/api/v1/admin/notify", admin_notify_user)
+    app.router.add_patch(
+        "/api/v1/users/{user_id}/recurring/{sub_id}/issued-access",
+        admin_update_issued_access,
+    )
+    app.router.add_delete(
+        "/api/v1/users/{user_id}/recurring/{sub_id}/issued-access",
+        admin_clear_issued_access,
+    )
     return app
 
 

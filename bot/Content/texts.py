@@ -400,6 +400,84 @@ def format_admin_source_line(source: str | None) -> str:
     return f"📍 Джерело: <b>{format_source_label(source)}</b>"
 
 
+def get_user_access_updated_text(
+    product_name: str,
+    *,
+    login: str | None = None,
+    password: str | None = None,
+    two_fa_url: str | None = None,
+    profile_name: str | None = None,
+    pin: str | None = None,
+) -> str:
+    lines = [
+        f"🔄 <b>Оновлено доступ</b>",
+        f"Товар: <b>{product_name}</b>",
+        "",
+        "Нові дані:",
+    ]
+    if login:
+        lines.append(f"• Логін: <code>{login}</code>")
+    if password:
+        lines.append(f"• Пароль: <code>{password}</code>")
+    if profile_name:
+        lines.append(f"• Профіль: <b>{profile_name}</b>")
+    if pin:
+        lines.append(f"• PIN: <code>{pin}</code>")
+    if two_fa_url:
+        lines.append(f"• 2FA: {two_fa_url}")
+    lines.append("")
+    lines.append("Дані також оновлені в кабінеті на сайті.")
+    return "\n".join(lines)
+
+
+def get_user_access_removed_text(product_name: str, *, billing_cancelled: bool = False) -> str:
+    lines = [
+        f"🗑 <b>Доступ видалено</b>",
+        f"Товар: <b>{product_name}</b>",
+        "",
+        "Дані акаунта більше не доступні в кабінеті.",
+    ]
+    if billing_cancelled:
+        lines.append("Автосписання для цієї підписки вимкнено.")
+    lines.append("")
+    lines.append("Якщо це помилка — напиши в підтримку.")
+    return "\n".join(lines)
+
+
+def get_admin_access_updated_text(
+    user_id: int,
+    username: str | None,
+    product_name: str,
+    *,
+    login: str | None = None,
+) -> str:
+    who = f"@{username}" if username else str(user_id)
+    login_line = f"\nЛогін: <code>{login}</code>" if login else ""
+    return (
+        f"🔄 <b>Адмін оновив доступ</b>\n"
+        f"Користувач: {who} (<code>{user_id}</code>)\n"
+        f"Товар: <b>{product_name}</b>"
+        f"{login_line}"
+    )
+
+
+def get_admin_access_removed_text(
+    user_id: int,
+    username: str | None,
+    product_name: str,
+    *,
+    billing_cancelled: bool = False,
+) -> str:
+    who = f"@{username}" if username else str(user_id)
+    extra = "\nАвтосписання вимкнено." if billing_cancelled else ""
+    return (
+        f"🗑 <b>Адмін видалив доступ</b>\n"
+        f"Користувач: {who} (<code>{user_id}</code>)\n"
+        f"Товар: <b>{product_name}</b>"
+        f"{extra}"
+    )
+
+
 def format_admin_site_delivery_block(site_delivery: dict | None) -> str:
     if not site_delivery:
         return ""
